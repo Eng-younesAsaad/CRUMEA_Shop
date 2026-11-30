@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { useAuth } from "@/features/auth/AuthProvider";
 import { useCart } from "@/features/cart/CartProvider";
 import { ApiError } from "@/lib/api/client";
 import { useToast } from "@/lib/context/ToastContext";
@@ -13,6 +14,7 @@ import { CheckoutEmptyState } from "./CheckoutEmptyState";
 import { CheckoutHeader } from "./CheckoutHeader";
 
 export function CheckoutView(): React.ReactElement {
+  const { accessToken } = useAuth();
   const { cart, clearCart } = useCart();
   const { success, error: showError } = useToast();
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrder | null>(
@@ -28,13 +30,16 @@ export function CheckoutView(): React.ReactElement {
 
   async function handleOrderSuccess(formData: CheckoutFormData): Promise<void> {
     try {
-      const confirmed = await submitOrder({
-        items: cart.items.map((item) => ({
-          productId: item.productId,
-          qty: item.qty,
-        })),
-        customer: formData,
-      });
+      const confirmed = await submitOrder(
+        {
+          items: cart.items.map((item) => ({
+            productId: item.productId,
+            qty: item.qty,
+          })),
+          customer: formData,
+        },
+        accessToken ?? undefined
+      );
 
       setConfirmedOrder(confirmed);
       clearCart(true);
