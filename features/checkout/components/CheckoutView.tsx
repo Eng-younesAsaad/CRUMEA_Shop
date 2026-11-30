@@ -2,12 +2,10 @@
 
 import React, { useState } from "react";
 import { useCart } from "@/features/cart/CartProvider";
+import { ApiError } from "@/lib/api/client";
 import { useToast } from "@/lib/context/ToastContext";
-import {
-  type CheckoutFormData,
-  type ConfirmedOrder,
-  type ConfirmedOrderItem,
-} from "../checkout.schema";
+import { submitOrder } from "../checkout.api";
+import { type CheckoutFormData, type ConfirmedOrder } from "../checkout.schema";
 import { CheckoutForm } from "./CheckoutForm";
 import { CheckoutSummaryCard } from "./CheckoutSummaryCard";
 import { OrderConfirmation } from "./OrderConfirmation";
@@ -16,7 +14,7 @@ import { CheckoutHeader } from "./CheckoutHeader";
 
 export function CheckoutView(): React.ReactElement {
   const { cart, clearCart } = useCart();
-  const { success } = useToast();
+  const { success, error: showError } = useToast();
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrder | null>(
     null
   );
@@ -28,43 +26,26 @@ export function CheckoutView(): React.ReactElement {
     (subtotal + standardShipping + estimatedTax).toFixed(2)
   );
 
-  function handleOrderSuccess(formData: CheckoutFormData): void {
-    const orderLines: ConfirmedOrderItem[] = cart.items.map((item) => ({
-      id: item.productId,
-      name: item.name,
-      price: item.price,
-      qty: item.qty,
-      lineTotal: item.lineTotal,
-      image: item.image,
-    }));
+  async function handleOrderSuccess(formData: CheckoutFormData): Promise<void> {
+    try {
+      const confirmed = await submitOrder({
+        items: cart.items.map((item) => ({
+          productId: item.productId,
+          qty: item.qty,
+        })),
+        customer: formData,
+      });
 
-    const shippingFee =
-      formData.deliveryMethod === "express" ? 9.5 : subtotal >= 50.0 ? 0 : 5.0;
-
-    const total = Number((subtotal + shippingFee + estimatedTax).toFixed(2));
-    const randomSuffix = Math.floor(100000 + Math.random() * 900000);
-    const orderNumber = `CRU-${randomSuffix}`;
-
-    const newOrder: ConfirmedOrder = {
-      orderNumber,
-      orderDate: new Date().toLocaleDateString("en-US", {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      customer: formData,
-      items: orderLines,
-      subtotal,
-      shipping: shippingFee,
-      tax: estimatedTax,
-      total,
-    };
-
-    setConfirmedOrder(newOrder);
-    clearCart(true);
-    success(`Order #${orderNumber} placed successfully!`);
+      setConfirmedOrder(confirmed);
+      clearCart(true);
+      success(`Order #${confirmed.orderNumber} placed successfully!`);
+    } catch (err) {
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : "Unable to place your order right now. Please try again.";
+      showError(message);
+    }
   }
 
   if (confirmedOrder) {

@@ -1,37 +1,30 @@
-import {
-  type ApiProduct,
-  type ApiProductsResponse,
-  type Product,
-  isApiProduct,
-  isApiProductsResponse,
-} from "./products.types";
-import { fetchJson, type ApiDiagnosticMode } from "@/lib/api/client";
+import { z } from "zod";
+import { type ApiProduct, type Product } from "./products.types";
+import { ApiError, apiRequest, type ApiDiagnosticMode } from "@/lib/api/client";
 
 const PRODUCT_IMAGE_MAP: Record<string, string> = {
-  "leather tote bag":
-    "https://images.unsplash.com/photo-1548036328-c9fa89d128fa?auto=format&fit=crop&w=600&q=80",
-  "canvas backpack":
-    "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?auto=format&fit=crop&w=600&q=80",
-  "mini crossbody bag":
-    "https://images.unsplash.com/photo-1566150905458-1bf1fc113f0d?auto=format&fit=crop&w=600&q=80",
-  "white sneakers":
-    "https://images.unsplash.com/photo-1549298916-b41d501d3772?auto=format&fit=crop&w=600&q=80",
-  "running shoes":
-    "https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&w=600&q=80",
-  "suede loafers":
-    "https://images.unsplash.com/photo-1533867617858-e7b97e060509?auto=format&fit=crop&w=600&q=80",
-  "wool scarf":
-    "https://images.unsplash.com/photo-1601004890684-d8cbf643f5f2?auto=format&fit=crop&w=600&q=80",
-  "silver watch":
-    "https://images.unsplash.com/photo-1524805444758-089113d48a6d?auto=format&fit=crop&w=600&q=80",
-  sunglasses:
-    "https://images.unsplash.com/photo-1511499767150-a48a237f0083?auto=format&fit=crop&w=600&q=80",
-  "travel duffel bag":
-    "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?auto=format&fit=crop&w=600&q=80",
-  "rain boots":
-    "https://images.unsplash.com/photo-1543163521-1bf539c55dd2?auto=format&fit=crop&w=600&q=80",
-  "leather belt":
-    "https://images.unsplash.com/photo-1624222247344-550fb60583dc?auto=format&fit=crop&w=600&q=80",
+  "croissant au beurre aop":
+    "https://images.unsplash.com/photo-1555507036-ab1f4038024a?auto=format&fit=crop&w=600&q=80",
+  "pain au chocolat grand cru":
+    "https://images.unsplash.com/photo-1530610476181-d83430b64dcd?auto=format&fit=crop&w=600&q=80",
+  "kouign-amann fleur de sel":
+    "https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=600&q=80",
+  "tarte au citron meringuée":
+    "https://images.unsplash.com/photo-1519915028121-7d3463d20b13?auto=format&fit=crop&w=600&q=80",
+  "paris-brest praliné noisette":
+    "https://images.unsplash.com/photo-1578985545062-69928b1d9587?auto=format&fit=crop&w=600&q=80",
+  "baguette tradition au levain":
+    "https://images.unsplash.com/photo-1549931319-a545dcf3bc73?auto=format&fit=crop&w=600&q=80",
+  "miche de campagne seigle & noix":
+    "https://images.unsplash.com/photo-1586444248902-2f64eddc13df?auto=format&fit=crop&w=600&q=80",
+  "coffret macarons signature":
+    "https://images.unsplash.com/photo-1548848221-0c2e497ed557?auto=format&fit=crop&w=600&q=80",
+  viennoiserie:
+    "https://images.unsplash.com/photo-1555507036-ab1f4038024a?auto=format&fit=crop&w=600&q=80",
+  "tarts & cakes":
+    "https://images.unsplash.com/photo-1578985545062-69928b1d9587?auto=format&fit=crop&w=600&q=80",
+  "artisan breads":
+    "https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=600&q=80",
   cookies:
     "https://images.unsplash.com/photo-1499636136210-6f4ee915583e?auto=format&fit=crop&w=600&q=80",
   biscuits:
@@ -49,75 +42,75 @@ const PRODUCT_IMAGE_MAP: Record<string, string> = {
 const FALLBACK_IMAGE =
   "https://images.unsplash.com/photo-1499636136210-6f4ee915583e?auto=format&fit=crop&w=600&q=80";
 
-function resolveProductImage(title: string, category: string): string {
-  const normalizedTitle = title.toLowerCase().trim();
-  const directMatch = PRODUCT_IMAGE_MAP[normalizedTitle];
-  if (directMatch) {
-    return directMatch;
-  }
+export const productDtoSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string(),
+  slug: z.string(),
+  description: z.string(),
+  priceCents: z.number(),
+  price: z.number(),
+  image: z.string(),
+  inStock: z.boolean(),
+  categoryId: z.number(),
+  category: z.string(),
+  categorySlug: z.string(),
+});
 
-  const normalizedCategory = category.toLowerCase().trim();
-  const categoryMatch = PRODUCT_IMAGE_MAP[normalizedCategory];
-  if (categoryMatch) {
-    return categoryMatch;
-  }
+export type ProductDto = z.infer<typeof productDtoSchema>;
+
+export function resolveProductImage(title: string, category: string): string {
+  const directMatch = PRODUCT_IMAGE_MAP[title.toLowerCase().trim()];
+  if (directMatch) return directMatch;
+
+  const categoryMatch = PRODUCT_IMAGE_MAP[category.toLowerCase().trim()];
+  if (categoryMatch) return categoryMatch;
 
   return FALLBACK_IMAGE;
 }
 
 function generateProductDescription(name: string, category: string): string {
-  return `Artisanal ${name.toLowerCase()} from our ${category.toLowerCase()} tray, handcrafted in our Parisian atelier with churned Brittany butter, stone-ground Normandy flour, and pure Bourbon vanilla. Freshly baked every morning for unmatched fragrance, texture, and taste.`;
+  return `Artisanal ${name.toLowerCase()} from our ${category.toLowerCase()} tray, handcrafted in our Parisian atelier with churned Brittany butter, stone-ground Normandy flour, and pure Bourbon vanilla.`;
 }
 
 export function normalizeApiProduct(apiItem: ApiProduct): Product {
-  const image = resolveProductImage(apiItem.title, apiItem.category_name);
-  const description = generateProductDescription(
-    apiItem.title,
-    apiItem.category_name
-  );
-
   return {
     id: apiItem.id,
     name: apiItem.title,
     category: apiItem.category_name,
     price: Math.round((apiItem.price_cents / 100) * 100) / 100,
-    image,
-    description,
+    image: resolveProductImage(apiItem.title, apiItem.category_name),
+    description: generateProductDescription(
+      apiItem.title,
+      apiItem.category_name
+    ),
     inStock: apiItem.in_stock,
   };
 }
 
-function isApiProductsResponseOrList(
-  value: unknown
-): value is ApiProductsResponse | ApiProduct[] {
-  return (
-    isApiProductsResponse(value) ||
-    (Array.isArray(value) && value.every(isApiProduct))
-  );
+function mapDtoToProduct(dto: ProductDto): Product {
+  const isRemote =
+    dto.image.startsWith("http://") || dto.image.startsWith("https://");
+  return {
+    id: dto.id,
+    name: dto.name,
+    category: dto.category,
+    price: dto.price,
+    image: isRemote ? dto.image : resolveProductImage(dto.name, dto.category),
+    description:
+      dto.description.trim().length > 0
+        ? dto.description
+        : generateProductDescription(dto.name, dto.category),
+    inStock: dto.inStock,
+  };
 }
 
 export async function getProducts(
   mode: ApiDiagnosticMode = "normal"
 ): Promise<Product[]> {
-  try {
-    const rawData = await fetchJson(
-      "/api/products",
-      isApiProductsResponseOrList,
-      { modeOverride: mode }
-    );
-
-    if (isApiProductsResponse(rawData)) {
-      return rawData.items.map(normalizeApiProduct);
-    }
-
-    return rawData.map(normalizeApiProduct);
-  } catch (error) {
-    if (mode === "fail") {
-      throw error;
-    }
-    console.error("Failed to fetch products from API:", error);
-    throw error;
-  }
+  const dtos = await apiRequest("/api/products", z.array(productDtoSchema), {
+    modeOverride: mode,
+  });
+  return dtos.map(mapDtoToProduct);
 }
 
 export async function getProductById(
@@ -125,29 +118,22 @@ export async function getProductById(
   mode: ApiDiagnosticMode = "normal"
 ): Promise<Product | null> {
   const numericId = typeof id === "number" ? id : parseInt(id, 10);
-  if (Number.isNaN(numericId)) {
-    return null;
-  }
+  if (Number.isNaN(numericId) || numericId <= 0) return null;
 
   try {
-    const rawData = await fetchJson(
+    const dto = await apiRequest(
       `/api/products/${numericId}`,
-      isApiProduct,
+      productDtoSchema,
       { modeOverride: mode }
     );
-
-    return normalizeApiProduct(rawData);
+    return mapDtoToProduct(dto);
   } catch (error) {
-    if (mode === "fail") {
-      throw error;
-    }
-    // Fallback: look up in getProducts list
+    if (mode === "fail") throw error;
+    if (error instanceof ApiError && error.statusCode === 404) return null;
     try {
       const all = await getProducts(mode);
-      const found = all.find((p) => p.id === numericId);
-      return found ?? null;
+      return all.find((p) => p.id === numericId) ?? null;
     } catch {
-      console.error(`Failed to fetch product ${numericId}:`, error);
       return null;
     }
   }

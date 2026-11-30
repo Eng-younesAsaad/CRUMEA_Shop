@@ -1,4 +1,8 @@
-export const API_BASE_URL = "https://shopboard-api.vercel.app";
+import { z } from "zod";
+import { getClientApiBaseUrl, getServerApiBaseUrl } from "./env";
+
+export const API_BASE_URL =
+  typeof window === "undefined" ? getServerApiBaseUrl() : getClientApiBaseUrl();
 
 export type ApiDiagnosticMode = "normal" | "delay" | "fail" | "empty";
 
@@ -23,55 +27,134 @@ export class ApiError extends Error {
 
 export interface FetchOptions extends RequestInit {
   modeOverride?: ApiDiagnosticMode;
-  next?: {
-    revalidate?: number | false;
-    tags?: string[];
-  };
+  accessToken?: string;
+  next?: { revalidate?: number | false; tags?: string[] };
 }
+
+const apiErrorEnvelopeSchema = z.object({
+  success: z.literal(false),
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    details: z.unknown().optional(),
+  }),
+});
+
+const apiSuccessEnvelopeSchema = z.object({
+  success: z.literal(true),
+  data: z.unknown(),
+  meta: z.record(z.string(), z.unknown()).optional(),
+});
 
 export function resolveEndpointUrl(
   path: string,
   mode: ApiDiagnosticMode = "normal"
 ): string {
+  const baseUrl =
+    typeof window === "undefined"
+      ? getServerApiBaseUrl()
+      : getClientApiBaseUrl();
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
-
-  switch (mode) {
-    case "delay":
-      return `${API_BASE_URL}/delay/3000${cleanPath}`;
-    case "fail":
-      return `${API_BASE_URL}/fail/500${cleanPath}`;
-    case "empty":
-      return `${API_BASE_URL}/empty${cleanPath}`;
-    case "normal":
-    default:
-      return `${API_BASE_URL}${cleanPath}`;
-  }
+  return mode === "normal"
+    ? `${baseUrl}${cleanPath}`
+    : `${baseUrl}${cleanPath}`;
 }
 
 export function detectModeFromSearchParams(
   params?: Record<string, string | string[] | undefined>
 ): ApiDiagnosticMode {
-  if (!params) {
-    return "normal";
-  }
-
+  if (!params) return "normal";
   const modeVal =
     typeof params["mode"] === "string" ? params["mode"] : undefined;
-  if (modeVal === "delay" || modeVal === "fail" || modeVal === "empty") {
+  if (modeVal === "delay" || modeVal === "fail" || modeVal === "empty")
     return modeVal;
-  }
-
-  if (params["delay"] !== undefined) {
-    return "delay";
-  }
-  if (params["fail"] !== undefined) {
-    return "fail";
-  }
-  if (params["empty"] !== undefined) {
-    return "empty";
-  }
-
+  if (params["delay"] !== undefined) return "delay";
+  if (params["fail"] !== undefined) return "fail";
+  if (params["empty"] !== undefined) return "empty";
   return "normal";
+}
+
+async function applyDiagnosticMode(mode: ApiDiagnosticMode): Promise<void> {
+  if (mode === "delay")
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  if (mode === "fail") {
+    throw new ApiError(
+      "Simulated 500 server failure",
+      500,
+      "Internal Server Error"
+    );
+  }
+}
+
+function buildHeaders(options?: FetchOptions): Headers {
+  const headers = new Headers(options?.headers);
+  if (!headers.has("Content-Type"))
+    headers.set("Content-Type", "application/json");
+  if (options?.accessToken)
+    headers.set("Authorization", `Bearer ${options.accessToken}`);
+  return headers;
+}
+
+export async function apiRequest<T>(
+  path: string,
+  schema: z.ZodType<T>,
+  options?: FetchOptions
+): Promise<T> {
+  const mode = options?.modeOverride ?? "normal";
+  await applyDiagnosticMode(mode);
+  if (mode === "empty") {
+    const emptyParsed = schema.safeParse([]);
+    if (emptyParsed.success) return emptyParsed.data;
+  }
+
+  const finalUrl = path.startsWith("http")
+    ? path
+    : resolveEndpointUrl(path, mode);
+  const isGet = !options?.method || options.method === "GET";
+  const fetchInit: RequestInit & {
+    next?: { revalidate?: number | false; tags?: string[] };
+  } = {
+    ...options,
+    credentials: options?.credentials ?? "include",
+    headers: buildHeaders(options),
+  };
+  if (mode === "normal" && !options?.cache && isGet) {
+    fetchInit.next = options?.next ?? { revalidate: 60 };
+  } else if (!options?.next) {
+    fetchInit.cache = options?.cache ?? "no-store";
+  }
+
+  const response = await fetch(finalUrl, fetchInit);
+  const rawBody: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const parsedErr = apiErrorEnvelopeSchema.safeParse(rawBody);
+    const errMsg = parsedErr.success
+      ? parsedErr.data.error.message
+      : `API Request Failed [${response.status} ${response.statusText}]`;
+    const errDetails = parsedErr.success
+      ? parsedErr.data.error.details
+      : rawBody;
+    throw new ApiError(
+      errMsg,
+      response.status,
+      response.statusText,
+      errDetails
+    );
+  }
+
+  const envelope = apiSuccessEnvelopeSchema.safeParse(rawBody);
+  const payload = envelope.success ? envelope.data.data : rawBody;
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    throw new ApiError(
+      "API response failed schema validation",
+      response.status,
+      response.statusText,
+      parsed.error.issues
+    );
+  }
+  return parsed.data;
 }
 
 export async function fetchJson<T>(
@@ -79,55 +162,5 @@ export async function fetchJson<T>(
   validator: (data: unknown) => data is T,
   options?: FetchOptions
 ): Promise<T> {
-  const mode = options?.modeOverride ?? "normal";
-  const finalUrl = url.startsWith("http") ? url : resolveEndpointUrl(url, mode);
-
-  const fetchInit: RequestInit & {
-    next?: { revalidate?: number | false; tags?: string[] };
-  } = {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options?.headers,
-    },
-  };
-
-  if (mode === "normal" && !options?.cache) {
-    fetchInit.next = options?.next ?? { revalidate: 60 };
-  } else {
-    fetchInit.cache = options?.cache ?? "no-store";
-  }
-
-  const response = await fetch(finalUrl, fetchInit);
-
-  if (!response.ok) {
-    let errorDetails: unknown = null;
-    try {
-      errorDetails = await response.json();
-    } catch {
-      try {
-        errorDetails = await response.text();
-      } catch {
-        errorDetails = "Failed to parse error response";
-      }
-    }
-    throw new ApiError(
-      `API Request Failed [${response.status} ${response.statusText}]`,
-      response.status,
-      response.statusText,
-      errorDetails
-    );
-  }
-
-  const rawData: unknown = await response.json();
-  if (!validator(rawData)) {
-    throw new ApiError(
-      "API response failed runtime validation predicate",
-      response.status,
-      response.statusText,
-      rawData
-    );
-  }
-
-  return rawData;
+  return apiRequest(url, z.custom<T>(validator), options);
 }

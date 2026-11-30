@@ -10,7 +10,7 @@ import { ShippingAddressSection } from "./ShippingAddressSection";
 import { DeliveryPaymentSection } from "./DeliveryPaymentSection";
 
 export interface CheckoutFormProps {
-  onSubmitSuccess: (data: CheckoutFormData) => void;
+  onSubmitSuccess: (data: CheckoutFormData) => void | Promise<void>;
   subtotal: number;
 }
 
